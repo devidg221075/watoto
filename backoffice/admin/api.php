@@ -193,13 +193,37 @@ try {
         /* ------------------------------------------------- piè di pagina / sitemap */
         case 'footer.load': {
             $lang = ($in['lang'] ?? 'it') === 'en' ? 'en' : 'it';
-            json_out(['ok' => true] + Footer::load($lang));
+            $f = Footer::load($lang);
+            $first = $f['pages'][0] ?? '';
+            $st = [];
+            $dir = '';
+            if ($first !== '') {
+                $st = Site::stylesheets(Site::parts(Site::read($first))['head']);
+                $dir = str_contains($first, '/') ? dirname($first) . '/' : '';
+            }
+            json_out(['ok' => true] + $f + ['styles' => $st, 'dir' => $dir]);
         }
         case 'footer.save': {
             $lang = ($in['lang'] ?? 'it') === 'en' ? 'en' : 'it';
             $r = Footer::save($lang, (string)($in['html'] ?? ''));
             log_change('footer.save', '', $lang, 'Piè di pagina aggiornato su ' . $r['updated'] . ' pagine (' . strtoupper($lang) . ')');
             json_out(['ok' => true] + $r);
+        }
+        case 'sitemap.load': {
+            $f = SITE_ROOT . '/sitemap.xml';
+            json_out(['ok' => true, 'rows' => Sitemap::rows(), 'xml' => is_file($f) ? (string)file_get_contents($f) : '', 'base' => base_url()]);
+        }
+        case 'sitemap.save': {
+            $rows = (array)($in['rows'] ?? []);
+            $res = Sitemap::applyRows($rows);
+            log_change('sitemap.save', 'sitemap.xml', '', 'Sitemap modificata (' . $res['count'] . ' indirizzi, ' . $res['excluded'] . ' esclusi)');
+            json_out(['ok' => true] + $res + ['xml' => (string)file_get_contents(SITE_ROOT . '/sitemap.xml')]);
+        }
+        case 'sitemap.saveXml': {
+            $rows = Sitemap::rowsFromXml((string)($in['xml'] ?? ''));
+            $res = Sitemap::applyRows($rows);
+            log_change('sitemap.save', 'sitemap.xml', '', 'Sitemap modificata come XML (' . $res['count'] . ' indirizzi)');
+            json_out(['ok' => true] + $res + ['rows' => Sitemap::rows(), 'xml' => (string)file_get_contents(SITE_ROOT . '/sitemap.xml')]);
         }
         case 'sitemap.rebuild': {
             $n = Sitemap::rebuild();

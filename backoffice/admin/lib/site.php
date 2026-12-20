@@ -386,7 +386,33 @@ final class Sitemap
         }
     }
 
-    public static function rebuild(array $touched = []): int
+    public static function excluded(): array
+    {
+        $j = json_decode((string)setting('sitemap_exclude', '[]'), true);
+        return is_array($j) ? array_values(array_filter($j, 'is_string')) : [];
+    }
+
+    /** Righe per l'editor: una per pagina del sito, con i valori attuali. */
+    public static function rows(): array
+    {
+        $ex = array_flip(self::excluded());
+        $cur = self::parse();
+        $rows = [];
+        foreach (Site::pages(true) as $rel => $m) {
+            if ($rel === '404.html' || $m['hidden']) {
+                continue;
+            }
+            $url = Site::pathToUrl($rel);
+            $rows[] = [
+                'path' => $rel, 'url' => $url, 'title' => $m['h1'] ?: $rel, 'lang' => $m['lang'], 'group' => $m['group'],
+                'include' => !isset($ex[$url]), 'priority' => $cur[$url]['priority'] ?? self::priorityFor($rel, $cur),
+                'lastmod' => $cur[$url]['lastmod'] ?? date('Y-m-d', (int)$m['mtime']),
+            ];
+        }
+        return $rows;
+    }
+
+    public static function rebuild(array $touched = [], array $over = []): int
     {
         Site::flush();
         $pages = Site::pages(true);
@@ -396,6 +422,7 @@ final class Sitemap
         foreach ($touched as $t) {
             $touchedUrls[Site::pathToUrl($t)] = true;
         }
+        $excluded = array_flip(self::excluded());
         $x = '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">' . "\n";
         $n = 0;
         foreach ($pages as $rel => $m) {
@@ -403,11 +430,17 @@ final class Sitemap
                 continue;
             }
             $url = Site::pathToUrl($rel);
-            $last = isset($touchedUrls[$url]) ? $today : ($existing[$url]['lastmod'] ?? date('Y-m-d', (int)$m['mtime']));
+            if (isset($excluded[$url])) {
+                continue;
+            }
+            $last = $over[$url]['lastmod'] ?? (isset($touchedUrls[$url]) ? $today : ($existing[$url]['lastmod'] ?? date('Y-m-d', (int)$m['mtime'])));
+            if (isset($over[$url]['priority'])) {
+                $existing[$url]['priority'] = $over[$url]['priority'];
+            }
             $it = $m['lang'] === 'it' ? $rel : ($m['pair'] ?? null);
             $en = $m['lang'] === 'en' ? $rel : ($m['pair'] ?? null);
             $line = '<url><loc>' . e($url) . '</loc><lastmod>' . e($last) . '</lastmod><priority>' . e(self::priorityFor($rel, $existing)) . '</priority>';
-            if ($it && $en) {
+            if ($it && $en && !isset($excluded[Site::pathToUrl($it)]) && !isset($excluded[Site::pathToUrl($en)])) {
                 $line .= '<xhtml:link rel="alternate" hreflang="it" href="' . e(Site::pathToUrl($it)) . '"/>'
                     . '<xhtml:link rel="alternate" hreflang="en" href="' . e(Site::pathToUrl($en)) . '"/>'
                     . '<xhtml:link rel="alternate" hreflang="x-default" href="' . e(Site::pathToUrl($it)) . '"/>';
@@ -418,5 +451,77 @@ final class Sitemap
         $x .= '</urlset>' . "\n";
         write_atomic(SITE_ROOT . '/sitemap.xml', $x);
         return $n;
+    }
+
+    /** Applica le righe (include/priorità/data) e riscrive sitemap.xml e l'elenco delle esclusioni. */
+    public static function applyRows(array $rows): array
+    {
+        $known = [];
+        foreach (Site::pages(true) as $rel => $m) {
+            $known[Site::pathToUrl($rel)] = $rel;
+        }
+        $ex = [];
+        $over = [];
+        foreach ($rows as $r) {
+            $url = (string)($r['url'] ?? '');
+            if (!isset($known[$url])) {
+                throw new RuntimeException('Indirizzo non appartenente al sito: ' . $url);
+            }
+            if (empty($r['include'])) {
+                $ex[] = $url;
+            }
+            $pr = (string)($r['priority'] ?? '');
+            if (!preg_match('~^(0(\.\d)?|1(\.0)?)$~', $pr)) {
+                throw new RuntimeException('Priorità non valida per ' . $url . ' (usa un valore da 0.0 a 1.0).');
+            }
+            $lm = (string)($r['lastmod'] ?? '');
+            $d = DateTime::createFromFormat('Y-m-d', $lm);
+            if (!$d || $d->format('Y-m-d') !== $lm) {
+                throw new RuntimeException('Data non valida per ' . $url . ' (formato AAAA-MM-GG).');
+            }
+            $over[$url] = ['priority' => number_format((float)$pr, 1, '.', ''), 'lastmod' => $lm];
+        }
+        set_setting('sitemap_exclude', json_encode($ex, JSON_UNESCAPED_SLASHES));
+        $n = self::rebuild([], $over);
+        return ['count' => $n, 'excluded' => count($ex)];
+    }
+
+    /** Legge un XML sitemap modificato a mano e lo traduce in righe (le pagine assenti risultano escluse). */
+    public static function rowsFromXml(string $xml): array
+    {
+        $prev = libxml_use_internal_errors(true);
+        $dom = new DOMDocument();
+        $ok = $dom->loadXML($xml, LIBXML_NONET);
+        $errs = libxml_get_errors();
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+        if (!$ok || !$dom->documentElement || $dom->documentElement->localName !== 'urlset') {
+            throw new RuntimeException('XML non valido' . ($errs ? ': ' . trim($errs[0]->message) . ' (riga ' . $errs[0]->line . ')' : '') . '. Deve iniziare con <urlset>.');
+        }
+        $found = [];
+        foreach ($dom->getElementsByTagName('url') as $u) {
+            $loc = trim((string)($u->getElementsByTagName('loc')->item(0)->textContent ?? ''));
+            $found[$loc] = [
+                'priority' => trim((string)($u->getElementsByTagName('priority')->item(0)->textContent ?? '')),
+                'lastmod' => trim((string)($u->getElementsByTagName('lastmod')->item(0)->textContent ?? '')),
+            ];
+        }
+        $rows = self::rows();
+        $urls = array_column($rows, 'url');
+        foreach (array_keys($found) as $loc) {
+            if (!in_array($loc, $urls, true)) {
+                throw new RuntimeException('L’indirizzo ' . $loc . ' non corrisponde a nessuna pagina del sito: la sitemap può contenere solo pagine esistenti.');
+            }
+        }
+        foreach ($rows as &$r) {
+            if (isset($found[$r['url']])) {
+                $r['include'] = true;
+                $r['priority'] = $found[$r['url']]['priority'] !== '' ? $found[$r['url']]['priority'] : $r['priority'];
+                $r['lastmod'] = $found[$r['url']]['lastmod'] !== '' ? $found[$r['url']]['lastmod'] : $r['lastmod'];
+            } else {
+                $r['include'] = false;
+            }
+        }
+        return $rows;
     }
 }
