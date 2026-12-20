@@ -1,0 +1,15 @@
+/* Stili aggiuntivi applicati SOLO dentro l'iframe dell'editor */
+html{scroll-behavior:auto!important}
+body{margin:0;padding:0 0 80px;background:#fff;overflow-x:hidden}
+.reveal,[class*="reveal"]{opacity:1!important;transform:none!important;transition:none!important}
+*,*::before,*::after{animation-duration:.01s!important;animation-delay:0s!important;animation-iteration-count:1!important;transition:none!important}
+a{cursor:text}
+.ed-text{cursor:text}
+.ed-text:hover{outline:2px dashed rgba(196,66,26,.45);outline-offset:3px}
+.ed-text:focus{outline:2px solid #c4421a;outline-offset:3px}
+.ed-sel{outline:3px solid #2b6cb0!important;outline-offset:3px;position:relative}
+img.ed-img{cursor:pointer}
+img.ed-img:hover{outline:2px dashed rgba(43,108,176,.7);outline-offset:2px}
+.ed-locked{cursor:not-allowed;position:relative}
+.ed-locked::after{content:"Gestita in «Slide»";position:absolute;left:8px;top:8px;background:#1b2a4a;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:6px 9px;border-radius:6px;z-index:5;pointer-events:none}
+header,footer,.site-header{display:none!important}
