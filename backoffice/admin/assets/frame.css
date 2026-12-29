@@ -15,3 +15,4 @@ img.ed-img:hover{outline:2px dashed rgba(43,108,176,.7);outline-offset:2px}
 header,.site-header{display:none!important}
 body:not(.ed-footer) footer{display:none!important}
 body.ed-footer main{display:none!important}
+#wk-consent{display:none!important}
